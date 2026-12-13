@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d0c">
+<title>Zeitplan</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{--bg:#0b0d0c;--panel:#171b19;--line:#2a302d;--ink:#f3f5f2;--dim:#9aa59f;--ahead:#2fd36b;--behind:#ff4d4d;--even:#f2c230;--btn:#24302a}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);overflow-x:clip}
+button,input,textarea,select{font:inherit;color:inherit}
+button{background:var(--btn);border:2px solid transparent;border-radius:16px;min-height:64px;padding:10px 16px;font-weight:700;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--even);outline-offset:2px}
+button:active{filter:brightness(1.3)}
+input,textarea,select{background:#0f1311;border:2px solid var(--line);border-radius:12px;padding:12px;font-size:18px;width:100%}
+main{padding:12px 12px 110px}
+.view{display:none}.view.on{display:block}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#050606;border-top:1px solid var(--line);z-index:5}
+nav button{min-height:62px;font-size:18px}
+nav button.on{background:var(--ink);color:var(--bg)}
+.dim{color:var(--dim)}
+h2{font-size:22px;margin:22px 0 10px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+#dev{border-radius:22px;padding:18px 16px 16px;text-align:center;background:var(--panel);border:3px solid var(--line)}
+#dev.ahead{background:#0d3a1f;border-color:var(--ahead)}#dev.behind{background:#4a1212;border-color:var(--behind)}#dev.even{background:#3d3410;border-color:var(--even)}
+#devVal{white-space:nowrap;font-size:clamp(52px,16vw,110px);font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+#devTxt{font-size:22px;font-weight:700;margin-top:6px}
+#devSrc{font-size:15px;color:var(--dim);margin-top:4px}
+.next{margin-top:12px;background:var(--panel);border-radius:22px;padding:14px 16px}
+.next .lbl{font-size:15px;color:var(--dim)}
+#nName{font-size:28px;font-weight:800;line-height:1.1;margin:2px 0 10px;overflow-wrap:anywhere}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px}
+.grid b{display:block;font-size:30px;font-variant-numeric:tabular-nums;line-height:1.1}
+.grid span{font-size:14px;color:var(--dim)}
+#mark{width:100%;margin-top:12px;min-height:84px;font-size:24px;background:var(--ink);color:var(--bg)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+#gps.on{border-color:var(--ahead)}#wake.on{border-color:var(--even)}
+#gpsInfo{font-size:14px;color:var(--dim);margin-top:8px;text-align:center}
+#empty{background:var(--panel);border-radius:22px;padding:22px;text-align:center}
+</style>
+<section id="v-race" class="view on">
+  <div id="empty" hidden>
+    <p style="font-size:22px;font-weight:700;margin:0 0 8px">Noch kein Plan geladen</p>
+    <p class="dim" style="margin:0 0 16px">GPX mit Wegpunkten laden und Startzeit setzen.</p>
+    <button onclick="go('setup')" style="width:100%">Zum Plan</button>
+  </div>
+  <div id="raceBox">
+    <div id="dev"><div id="devVal">–</div><div id="devTxt">&nbsp;</div><div id="devSrc">&nbsp;</div></div>
+    <div class="next">
+      <div class="lbl">Nächster Punkt <span id="nIdx"></span></div>
+      <div id="nName">–</div>
+      <div class="grid">
+        <div><b id="nKm">–</b><span>km bis dorthin</span></div>
+        <div><b id="nPlan">–</b><span>geplant</span></div>
+        <div><b id="nEta">–</b><span>Prognose</span></div>
+        <div><b id="nDiff">–</b><span>Abweichung dort</span></div>
+      </div>
+    </div>
+    <div class="next">
+      <div class="lbl">Bis ins Ziel</div>
+      <div class="grid" style="margin-top:6px">
+        <div><b id="fKm">–</b><span>km verbleibend</span></div>
+        <div><b id="fEta">–</b><span>Ankunft Prognose</span></div>
+      </div>
+    </div>
+    <button id="mark">Durchfahrt jetzt</button>
+    <div class="row2"><button id="gps">GPS starten</button><button id="wake">Display an</button></div>
+    <div id="gpsInfo">GPS aus</div>
+  </div>
+</section>
+
+<style>
+#list{display:grid;gap:8px}
+.wp{display:grid;grid-template-columns:3.2em minmax(0,1fr) auto;gap:4px 10px;align-items:center;text-align:left;background:var(--panel);border:2px solid transparent;border-radius:16px;padding:10px 12px;min-height:72px;width:100%;font-weight:400}
+.wp.cur{border-color:var(--ink)}
+.wp .km{font-size:15px;color:var(--dim);font-variant-numeric:tabular-nums}
+.wp .nm{font-weight:700;overflow-wrap:anywhere}
+.wp .tm{font-size:15px;color:var(--dim);grid-column:2}
+.wp .d{grid-row:1/3;grid-column:3;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;text-align:right}
+.ahead-t{color:var(--ahead)}.behind-t{color:var(--behind)}.even-t{color:var(--even)}
+dialog{background:var(--panel);color:var(--ink);border:2px solid var(--line);border-radius:22px;padding:18px;width:min(92vw,460px)}
+dialog::backdrop{background:#000a}
+dialog .btns{display:grid;gap:10px;margin-top:14px}
+</style>
+<section id="v-list" class="view">
+  <h2 style="margin-top:4px">Alle Punkte</h2>
+  <p class="dim" style="margin:0 0 10px;font-size:15px">Antippen, um die tatsächliche Zeit zu setzen oder zu korrigieren.</p>
+  <div id="list"></div>
+</section>
+
+<dialog id="dlg">
+  <div id="dTitle" style="font-size:22px;font-weight:800;overflow-wrap:anywhere"></div>
+  <div id="dSub" class="dim" style="font-size:15px;margin:4px 0 12px"></div>
+  <label class="dim" style="font-size:15px">Tatsächliche Durchfahrt</label>
+  <input id="dAct" type="datetime-local">
+  <label class="dim" style="font-size:15px;display:block;margin-top:10px">Geplante Durchfahrt</label>
+  <input id="dPlan" type="datetime-local">
+  <div class="btns">
+    <button id="dNow" style="background:var(--ink);color:var(--bg)">Jetzt durchgefahren</button>
+    <button id="dSave">Speichern</button>
+    <div class="row2" style="margin:0"><button id="dClr">Zeit löschen</button><button id="dCancel">Abbrechen</button></div>
+  </div>
+</dialog>
+
+<style>
+.card{background:var(--panel);border-radius:18px;padding:14px;margin-bottom:12px}
+.card label{display:block;font-size:15px;color:var(--dim);margin:10px 0 4px}
+.card label:first-child{margin-top:0}
+.file{display:block;text-align:center;background:var(--ink);color:var(--bg);border-radius:16px;padding:20px;font-weight:800;cursor:pointer}
+.file input{display:none}
+#info{font-size:15px;margin-top:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btnw{width:100%;margin-top:12px}
+</style>
+<section id="v-setup" class="view">
+  <h2 style="margin-top:4px">Plan</h2>
+  <div class="card">
+    <label class="file">GPX-Datei laden<input id="gpx" type="file" accept=".gpx,application/gpx+xml,application/octet-stream,text/xml"></label>
+    <div id="info" class="dim">Track und Wegpunkte werden aus der GPX gelesen. Hat die GPX Wegpunkt-Zeiten (&lt;time&gt;), werden sie als Plan übernommen.</div>
+  </div>
+  <div class="card">
+    <label for="start">Startzeit</label>
+    <input id="start" type="datetime-local">
+    <label for="spd">Ø Geschwindigkeit inkl. Pausen (km/h)</label>
+    <div class="two"><input id="spd" type="number" inputmode="decimal" step="0.1" value="20"><button id="fill">Plan berechnen</button></div>
+    <p class="dim" style="font-size:14px;margin:8px 0 0">„Plan berechnen“ überschreibt alle geplanten Zeiten mit Start + km ÷ Tempo. Einzelne Zeiten kannst du danach in der Liste anpassen. Eine neue Startzeit verschiebt den ganzen Plan.</p>
+  </div>
+  <div class="card">
+    <label for="paste">Geplante Zeiten einfügen (eine Zeile pro Wegpunkt, in Reihenfolge)</label>
+    <textarea id="paste" rows="5" placeholder="Innsbruck;0:00&#10;Brenner;2:10&#10;Bozen;5:45&#10;… oder: 27.07. 14:30"></textarea>
+    <p class="dim" style="font-size:14px;margin:8px 0 0">Pro Zeile: optional Name, dann „;“ und entweder Fahrzeit ab Start (h:mm, z. B. 31:20) oder Datum + Uhrzeit (TT.MM. HH:MM). Direkt aus Excel kopieren geht auch (Tab statt „;“).</p>
+    <button id="apply" class="btnw">Zeiten übernehmen</button>
+  </div>
+  <div class="card">
+    <button id="resetAct" class="btnw" style="margin-top:0">Alle tatsächlichen Zeiten löschen</button>
+    <button id="exp" class="btnw">Ergebnisse kopieren (CSV)</button>
+    <div id="msg" class="dim" style="font-size:15px;margin-top:10px"></div>
+  </div>
+</section>
+
+</main>
+<nav><button data-v="race" class="on">Rennen</button><button data-v="list">Liste</button><button data-v="setup">Plan</button></nav>
+
+<script>
+{
+const KEY='zeitplan.v1';
+let S=load();
+let curKm=null,curFixT=0,curAcc=null,offRoute=false,watchId=null,wakeLock=null,editIdx=-1;
+const $=id=>document.getElementById(id);
+
+function load(){try{return JSON.parse(localStorage.getItem(KEY))||null}catch(e){return null}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){msg('Speichern fehlgeschlagen: '+e.message)}}
+function msg(t){$('msg').textContent=t}
+
+/* ---------- geometry ---------- */
+const R=6371.0088,rad=Math.PI/180;
+function hav(a,b,c,d){const p=(c-a)*rad,q=(d-b)*rad,x=Math.sin(p/2)**2+Math.cos(a*rad)*Math.cos(c*rad)*Math.sin(q/2)**2;return 2*R*Math.asin(Math.sqrt(x))}
+// project point onto segment i..i+1 (local flat approx); returns {d,km}
+function projSeg(T,i,la,lo){
+  const A=T[i],B=T[i+1],k=Math.cos(la*rad);
+  const ax=(A[1]-lo)*k,ay=A[0]-la,bx=(B[1]-lo)*k,by=B[0]-la;
+  const dx=bx-ax,dy=by-ay,L=dx*dx+dy*dy;
+  let t=L?-(ax*dx+ay*dy)/L:0;t=Math.max(0,Math.min(1,t));
+  const px=ax+t*dx,py=ay+t*dy;
+  return{d:Math.sqrt(px*px+py*py)*111.195,km:A[2]+t*(B[2]-A[2]),i};
+}
+function nearest(T,la,lo,kmLo,kmHi){
+  let best={d:1e9,km:null,i:-1};
+  for(let i=0;i<T.length-1;i++){
+    if(T[i+1][2]<kmLo||T[i][2]>kmHi)continue;
+    const r=projSeg(T,i,la,lo);if(r.d<best.d)best=r;
+  }
+  return best;
+}
+
+/* ---------- GPX ---------- */
+function parseGPX(txt,fname){
+  const x=new DOMParser().parseFromString(txt,'application/xml');
+  if(x.getElementsByTagName('parsererror').length)throw new Error('GPX nicht lesbar');
+  const get=(el,tag)=>{const n=el.getElementsByTagName(tag)[0];return n?n.textContent.trim():''};
+  let pts=[...x.getElementsByTagName('trkpt')];
+  if(!pts.length)pts=[...x.getElementsByTagName('rtept')];
+  if(pts.length<2)throw new Error('Kein Track in der GPX gefunden');
+  const T=[];let km=0,last=null;
+  for(const p of pts){
+    const la=+p.getAttribute('lat'),lo=+p.getAttribute('lon');
+    if(!isFinite(la)||!isFinite(lo))continue;
+    if(last){const d=hav(last[0],last[1],la,lo);km+=d;if(d<0.08&&p!==pts[pts.length-1])continue}
+    last=[la,lo];T.push([+la.toFixed(5),+lo.toFixed(5),+km.toFixed(3)]);
+  }
+  const total=km;T[T.length-1][2]=+total.toFixed(3);
+  const W=[];let fromKm=0;
+  for(const w of x.getElementsByTagName('wpt')){
+    const la=+w.getAttribute('lat'),lo=+w.getAttribute('lon');
+    let r=nearest(T,la,lo,fromKm-1,fromKm+total);   // prefer forward from previous waypoint
+    if(r.d>2){const g=nearest(T,la,lo,-1,1e9);if(g.d<r.d-0.5)r=g}
+    const t=get(w,'time');
+    W.push({name:get(w,'name')||('Punkt '+(W.length+1)),km:+r.km.toFixed(2),off:+r.d.toFixed(2),gt:t?Date.parse(t):null,plan:null,act:null,src:null});
+    if(r.d<2)fromKm=r.km;
+  }
+  W.sort((a,b)=>a.km-b.km);
+  if(!W.length||total-W[W.length-1].km>0.5)W.push({name:'Ziel',km:+total.toFixed(2),off:0,gt:null,plan:null,act:null,src:null});
+  return{T,W,total,file:fname};
+}
+
+/* ---------- plan helpers ---------- */
+function planAt(km){ // interpolated planned time at a km
+  const W=S.wps;let pk=0,pt=S.start;
+  for(const w of W){
+    if(w.plan==null)continue;
+    if(km<=w.km){return w.km===pk?w.plan:pt+(w.plan-pt)*(km-pk)/(w.km-pk)}
+    pk=w.km;pt=w.plan;
+  }
+  return null;
+}
+function nextIdx(){return S.wps.findIndex(w=>w.act==null)}
+function lastPassed(){let r=-1;S.wps.forEach((w,i)=>{if(w.act!=null)r=i});return r}
+function liveDev(){ // ms ahead (+) / behind (-)
+  const fresh=curKm!=null&&!offRoute&&Date.now()-curFixT<10*60e3;
+  if(fresh){const p=planAt(curKm);if(p!=null)return{v:p-Date.now(),src:'live'}}
+  const l=lastPassed();
+  if(l>=0&&S.wps[l].plan!=null)return{v:S.wps[l].plan-S.wps[l].act,src:'pt',name:S.wps[l].name};
+  return null;
+}
+
+/* ---------- formatting ---------- */
+const WD=['So','Mo','Di','Mi','Do','Fr','Sa'];
+const p2=n=>String(n).padStart(2,'0');
+function fT(t){if(t==null)return'–';const d=new Date(t);return WD[d.getDay()]+' '+p2(d.getHours())+':'+p2(d.getMinutes())}
+function fDev(ms){
+  const m=Math.round(ms/60000),a=Math.abs(m),s=m>0?'+':m<0?'−':'±';
+  return a<60?s+a+' min':s+Math.floor(a/60)+':'+p2(a%60)+' h';
+}
+function cls(ms){const m=Math.round(ms/60000);return m>=2?'ahead':m<=-2?'behind':'even'}
+function toLocal(t){if(t==null)return'';const d=new Date(t);return d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'T'+p2(d.getHours())+':'+p2(d.getMinutes())}
+function fromLocal(v){if(!v)return null;const t=new Date(v).getTime();return isFinite(t)?t:null}
+function fKm(k){return k==null?'–':k<10?k.toFixed(1):Math.round(k).toString()}
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- render ---------- */
+function render(){
+  const has=S&&S.wps&&S.wps.length;
+  $('empty').hidden=!!has;$('raceBox').hidden=!has;
+  if(!has){$('list').innerHTML='<p class="dim">Noch kein Plan.</p>';return}
+  const dv=liveDev(),box=$('dev');
+  box.className=dv?cls(dv.v):'';
+  $('devVal').textContent=dv?fDev(dv.v):'–';
+  $('devTxt').textContent=!dv?'Noch keine Durchfahrt':cls(dv.v)==='ahead'?'vor dem Plan':cls(dv.v)==='behind'?'hinter dem Plan':'im Plan';
+  $('devSrc').textContent=!dv?' ':dv.src==='live'?'live per GPS · km '+curKm.toFixed(1):'Stand bei '+dv.name;
+  const ni=nextIdx(),lp=lastPassed(),devMs=dv?dv.v:0;
+  const here=(curKm!=null&&!offRoute&&Date.now()-curFixT<10*60e3)?curKm:(lp>=0?S.wps[lp].km:0);
+  if(ni<0){
+    $('nIdx').textContent='';$('nName').textContent='Ziel erreicht';
+    ['nKm','nPlan','nEta'].forEach(i=>$(i).textContent='–');
+    const f=S.wps[S.wps.length-1];$('nDiff').textContent=f.plan!=null?fDev(f.plan-f.act):'–';
+    $('mark').textContent='Alle Punkte durchfahren';$('mark').disabled=true;
+  }else{
+    const w=S.wps[ni];
+    $('nIdx').textContent='· '+(ni+1)+' von '+S.wps.length+' · km '+fKm(w.km);
+    $('nName').textContent=w.name;
+    $('nKm').textContent=fKm(Math.max(0,w.km-here));
+    $('nPlan').textContent=fT(w.plan);
+    $('nEta').textContent=w.plan!=null?fT(w.plan-devMs):'–';
+    const nd=$('nDiff');nd.textContent=dv?fDev(devMs):'–';nd.className=dv?cls(devMs)+'-t':'';
+    $('mark').textContent='Durchfahrt jetzt: '+w.name;$('mark').disabled=false;
+  }
+  const fin=S.wps[S.wps.length-1];
+  $('fKm').textContent=fKm(Math.max(0,S.total-here));
+  $('fEta').textContent=fin.act!=null?fT(fin.act):fin.plan!=null?fT(fin.plan-devMs):'–';
+  $('list').innerHTML=S.wps.map((w,i)=>{
+    const d=(w.act!=null&&w.plan!=null)?w.plan-w.act:null;
+    return `<button class="wp${i===ni?' cur':''}" data-i="${i}"><span class="km">${fKm(w.km)}</span><span class="nm">${esc(w.name)}</span><span class="d ${d!=null?cls(d)+'-t':''}">${d!=null?fDev(d):''}</span><span></span><span class="tm">Plan ${fT(w.plan)} · Ist ${fT(w.act)}${w.src==='gps'?' (GPS)':''}</span></button>`;
+  }).join('');
+}
+
+/* ---------- navigation ---------- */
+function go(v){
+  document.querySelectorAll('.view').forEach(e=>e.classList.toggle('on',e.id==='v-'+v));
+  document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+  window.scrollTo(0,0);
+}
+window.go=go;
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>go(b.dataset.v));
+
+/* ---------- setup ---------- */
+function fillPlan(){
+  const spd=parseFloat(String($('spd').value).replace(',','.'));
+  if(!(spd>0))return msg('Bitte eine Geschwindigkeit eingeben.');
+  S.speed=spd;S.wps.forEach(w=>w.plan=S.start+w.km/spd*3600e3);save();render();msg('Plan aus Ø '+spd+' km/h berechnet.');
+}
+$('gpx').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const g=parseGPX(await f.text(),f.name);
+    const start=(S&&S.start)||fromLocal($('start').value)||(()=>{const d=new Date();d.setMinutes(0,0,0);d.setHours(d.getHours()+1);return d.getTime()})();
+    S={file:g.file,T:g.T,wps:g.W,total:g.total,start,speed:+$('spd').value||20,lastKm:0,lastFix:null};
+    const withT=g.W.filter(w=>w.gt).length;
+    if(withT>=g.W.length-1){S.wps.forEach(w=>w.plan=w.gt);const f0=S.wps.find(w=>w.plan);if(f0&&f0.km<0.5)S.start=f0.plan}
+    else S.wps.forEach(w=>w.plan=S.start+w.km/S.speed*3600e3);
+    S.wps.forEach(w=>delete w.gt);
+    save();$('start').value=toLocal(S.start);
+    const far=S.wps.filter(w=>w.off>0.5).length;
+    $('info').textContent=`${g.file}: ${g.total.toFixed(1)} km, ${S.wps.length} Punkte`+(withT>=g.W.length-1?', Zeiten aus der GPX übernommen.':', Plan aus Ø '+S.speed+' km/h.')+(far?` Achtung: ${far} Wegpunkt(e) liegen über 500 m neben dem Track.`:'');
+    render();
+  }catch(err){$('info').textContent='Fehler: '+err.message}
+  e.target.value='';
+};
+$('start').onchange=()=>{
+  if(!S)return;const t=fromLocal($('start').value);if(t==null)return;
+  const sh=t-S.start;S.start=t;S.wps.forEach(w=>{if(w.plan!=null)w.plan+=sh});save();render();msg('Plan um '+fDev(sh).replace('±','')+' verschoben.');
+};
+$('fill').onclick=()=>{if(S)fillPlan();else msg('Zuerst eine GPX laden.')};
+$('apply').onclick=()=>{
+  if(!S)return msg('Zuerst eine GPX laden.');
+  const lines=$('paste').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);
+  let n=0,bad=0;const y=new Date(S.start).getFullYear();
+  lines.forEach((l,i)=>{
+    if(i>=S.wps.length)return;
+    const parts=l.split(/[;\t]/),v=parts[parts.length-1].trim();let t=null,m;
+    if(m=v.match(/^(\d+):(\d{2})$/))t=S.start+(+m[1]*60+ +m[2])*60e3;
+    else if(m=v.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})?\s+(\d{1,2}):(\d{2})$/))t=new Date(m[3]?+m[3]:y,+m[2]-1,+m[1],+m[4],+m[5]).getTime();
+    else if(m=v.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/))t=new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]).getTime();
+    if(t!=null){S.wps[i].plan=t;n++}else bad++;
+  });
+  save();render();msg(n+' Zeiten übernommen'+(bad?', '+bad+' Zeile(n) nicht erkannt.':'.'));
+};
+$('resetAct').onclick=()=>{
+  if(!S)return;
+  if($('resetAct').dataset.c!=='1'){$('resetAct').dataset.c='1';$('resetAct').textContent='Wirklich löschen? Nochmals tippen';setTimeout(()=>{$('resetAct').dataset.c='';$('resetAct').textContent='Alle tatsächlichen Zeiten löschen'},4000);return}
+  S.wps.forEach(w=>{w.act=null;w.src=null});S.lastKm=0;S.lastFix=null;$('resetAct').dataset.c='';$('resetAct').textContent='Alle tatsächlichen Zeiten löschen';save();render();msg('Tatsächliche Zeiten gelöscht.');
+};
+$('exp').onclick=async()=>{
+  if(!S)return;
+  const csv='Punkt;km;Plan;Ist;Abweichung min (+ = vor Plan)\n'+S.wps.map(w=>[w.name,w.km.toFixed(1).replace('.',','),toLocal(w.plan).replace('T',' '),toLocal(w.act).replace('T',' '),(w.act!=null&&w.plan!=null)?Math.round((w.plan-w.act)/60000):''].join(';')).join('\n');
+  try{await navigator.clipboard.writeText(csv);msg('CSV in die Zwischenablage kopiert.')}catch(e){$('paste').value=csv;msg('Kopieren nicht erlaubt – CSV steht jetzt im Textfeld oben.')}
+};
+
+/* ---------- manual marking ---------- */
+$('mark').onclick=()=>{const i=nextIdx();if(i<0)return;S.wps[i].act=Date.now();S.wps[i].src='man';save();render()};
+$('list').onclick=e=>{
+  const b=e.target.closest('.wp');if(!b)return;editIdx=+b.dataset.i;const w=S.wps[editIdx];
+  $('dTitle').textContent=w.name;$('dSub').textContent='km '+w.km.toFixed(1)+(w.off>0.5?' · '+w.off.toFixed(1)+' km neben dem Track':'');
+  $('dAct').value=toLocal(w.act);$('dPlan').value=toLocal(w.plan);$('dlg').showModal();
+};
+$('dNow').onclick=()=>{const w=S.wps[editIdx];w.act=Date.now();w.src='man';const p=fromLocal($('dPlan').value);if(p!=null)w.plan=p;save();$('dlg').close();render()};
+$('dSave').onclick=()=>{const w=S.wps[editIdx],a=fromLocal($('dAct').value),p=fromLocal($('dPlan').value);if(a!==w.act){w.act=a;w.src=a!=null?'man':null}if(p!=null)w.plan=p;save();$('dlg').close();render()};
+$('dClr').onclick=()=>{const w=S.wps[editIdx];w.act=null;w.src=null;save();$('dlg').close();render()};
+$('dCancel').onclick=()=>$('dlg').close();
+
+/* ---------- GPS ---------- */
+function onFix(pos){
+  const c=pos.coords,t=pos.timestamp||Date.now();curAcc=c.accuracy;
+  if(!S){return}
+  if(c.accuracy>150){gpsInfo('Schwaches GPS-Signal (±'+Math.round(c.accuracy)+' m)');return}
+  const lk=S.lastKm||0,dt=S.lastFix?(t-S.lastFix.t)/3600e3:0;
+  const hi=S.lastFix?lk+Math.max(10,dt*60):1e9;
+  let r=nearest(S.T,c.latitude,c.longitude,lk-3,hi);
+  if(r.d>1){const g=nearest(S.T,c.latitude,c.longitude,lk-3,1e9);if(g.d<r.d)r=g}
+  if(r.d>1){offRoute=true;curFixT=t;gpsInfo('Abseits der Route ('+r.d.toFixed(1)+' km) · ±'+Math.round(c.accuracy)+' m');render();return}
+  offRoute=false;curKm=r.km;curFixT=t;
+  const prev=S.lastFix;
+  // auto-pass every waypoint between last and current position
+  S.wps.forEach(w=>{
+    if(w.act!=null||w.km>r.km)return;
+    if(prev&&w.km>=prev.km-0.3){
+      const f=r.km>prev.km?(w.km-prev.km)/(r.km-prev.km):1;
+      w.act=Math.round(prev.t+Math.max(0,Math.min(1,f))*(t-prev.t));w.src='gps';
+    }else if(!prev&&r.km-w.km<0.3){w.act=t;w.src='gps'}
+  });
+  if(!prev||r.km>=prev.km-0.5){S.lastFix={t,km:r.km};S.lastKm=r.km}
+  save();gpsInfo('GPS aktiv · km '+r.km.toFixed(1)+' · ±'+Math.round(c.accuracy)+' m · '+fT(t));render();
+}
+function gpsInfo(s){$('gpsInfo').textContent=s}
+$('gps').onclick=()=>{
+  if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null;$('gps').classList.remove('on');$('gps').textContent='GPS starten';gpsInfo('GPS aus');return}
+  if(!('geolocation' in navigator))return gpsInfo('Dieses Gerät bietet kein GPS im Browser.');
+  watchId=navigator.geolocation.watchPosition(onFix,err=>{gpsInfo('GPS-Fehler: '+(err.code===1?'Standort nicht erlaubt':err.message));if(err.code===1){watchId=null;$('gps').classList.remove('on');$('gps').textContent='GPS starten'}},{enableHighAccuracy:true,maximumAge:5000,timeout:60000});
+  $('gps').classList.add('on');$('gps').textContent='GPS stoppen';gpsInfo('Suche GPS …');
+  try{localStorage.setItem(KEY+'.gps','1')}catch(e){}
+};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){if($('wake').classList.contains('on'))reqWake();render()}});
+$('gps').addEventListener('click',()=>{if(watchId==null)try{localStorage.removeItem(KEY+'.gps')}catch(e){}});
+
+/* ---------- wake lock ---------- */
+async function reqWake(){try{wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
+$('wake').onclick=async()=>{
+  if(!('wakeLock' in navigator)){$('gpsInfo').textContent='Display-an wird von diesem Browser nicht unterstützt.';return}
+  if($('wake').classList.toggle('on')){await reqWake();$('wake').textContent='Display aus'}else{try{await wakeLock.release()}catch(e){}wakeLock=null;$('wake').textContent='Display an'}
+};
+
+/* ---------- init ---------- */
+if(S&&S.start)$('start').value=toLocal(S.start);
+if(S&&S.speed)$('spd').value=S.speed;
+if(S&&S.file)$('info').textContent=S.file+': '+S.total.toFixed(1)+' km, '+S.wps.length+' Punkte.';
+render();
+setInterval(render,30000);
+try{if(localStorage.getItem(KEY+'.gps')==='1')$('gps').click()}catch(e){}
+if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
