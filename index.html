@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0b0d0c">
-<title>Zeitplan</title>
+<title>ultra.waypoints</title>
+<meta name="application-name" content="ultra.waypoints"><meta name="apple-mobile-web-app-title" content="ultra.waypoints">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <style>
@@ -125,7 +126,7 @@ dialog .btns{display:grid;gap:10px;margin-top:14px}
 <section id="v-setup" class="view">
   <h2 style="margin-top:4px">Plan</h2>
   <div class="card">
-    <label class="file">GPX-Datei laden<input id="gpx" type="file" accept=".gpx,application/gpx+xml,application/octet-stream,text/xml"></label>
+    <button id="gpxBtn" class="file" style="width:100%">Neue GPX-Datei laden</button><input id="gpx" type="file" accept=".gpx,application/gpx+xml,application/octet-stream,text/xml" hidden>
     <div id="info" class="dim">Track und Wegpunkte werden aus der GPX gelesen. Hat die GPX Wegpunkt-Zeiten (&lt;time&gt;), werden sie als Plan übernommen.</div>
   </div>
   <div class="card">
@@ -142,11 +143,51 @@ dialog .btns{display:grid;gap:10px;margin-top:14px}
     <button id="apply" class="btnw">Zeiten übernehmen</button>
   </div>
   <div class="card">
-    <button id="resetAct" class="btnw" style="margin-top:0">Alle tatsächlichen Zeiten löschen</button>
-    <button id="exp" class="btnw">Ergebnisse kopieren (CSV)</button>
+    <button id="exp" class="btnw" style="margin-top:0">Aktuelle Fahrt als CSV-Datei speichern</button>
+    <button id="resetAct" class="btnw">Alle tatsächlichen Zeiten löschen</button>
     <div id="msg" class="dim" style="font-size:15px;margin-top:10px"></div>
   </div>
+  <h2>Gespeicherte Fahrten</h2>
+  <p class="dim" style="font-size:15px;margin:0 0 10px">Jede Eingabe wird hier automatisch mitgesichert. Ist der letzte Punkt durchfahren, wird die Fahrt als abgeschlossen fixiert.</p>
+  <div id="arch" style="display:grid;gap:8px"></div>
+  <label class="file" style="margin-top:12px;background:var(--btn);color:var(--ink)">CSV-Datei importieren<input id="imp" type="file" accept=".csv,text/csv,text/plain"></label>
 </section>
+
+<dialog id="res">
+  <div style="font-size:22px;font-weight:800">Gespeicherte Zeiten gefunden</div>
+  <p id="resTxt" class="dim" style="font-size:16px"></p>
+  <div class="btns">
+    <button id="rGo" style="background:var(--ink);color:var(--bg)">Fortsetzen mit diesen Zeiten</button>
+    <button id="rNew">Neu beginnen (ohne Ist-Zeiten)</button>
+  </div>
+</dialog>
+<dialog id="ask">
+  <div style="font-size:22px;font-weight:800">Neue GPX laden?</div>
+  <p id="askTxt" class="dim" style="font-size:16px"></p>
+  <div class="btns">
+    <button id="aSaveExp" style="background:var(--ink);color:var(--bg)">Speichern + CSV-Datei</button>
+    <button id="aSave">Nur in der App speichern</button>
+    <button id="aDrop">Nicht speichern</button>
+    <button id="aCancel">Abbrechen</button>
+  </div>
+</dialog>
+
+<style>
+#arT{width:100%;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+#arT th,#arT td{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+#arT th{color:var(--dim);font-weight:600}
+#arT td:last-child,#arT th:last-child{text-align:right;font-weight:800}
+</style>
+<dialog id="arD" style="width:min(96vw,620px)">
+  <div id="arTitle" style="font-size:20px;font-weight:800;overflow-wrap:anywhere"></div>
+  <div id="arSub" class="dim" style="font-size:15px;margin:4px 0 10px"></div>
+  <div class="scroll" style="max-height:55vh;overflow:auto"><table id="arT"></table></div>
+  <div class="btns">
+    <button id="arExp" style="background:var(--ink);color:var(--bg)">Als CSV-Datei speichern</button>
+    <div class="row2" style="margin:0"><button id="arDel">Löschen</button><button id="arClose">Schließen</button></div>
+  </div>
+</dialog>
+<div id="toast" style="position:fixed;left:12px;right:12px;bottom:100px;background:var(--ink);color:var(--bg);font-weight:800;border-radius:16px;padding:16px;text-align:center;z-index:9" hidden></div>
 
 </main>
 <nav><button data-v="race" class="on">Rennen</button><button data-v="list">Liste</button><button data-v="setup">Plan</button></nav>
@@ -159,7 +200,20 @@ let curKm=null,curFixT=0,curAcc=null,offRoute=false,watchId=null,wakeLock=null,e
 const $=id=>document.getElementById(id);
 
 function load(){try{return JSON.parse(localStorage.getItem(KEY))||null}catch(e){return null}}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){msg('Speichern fehlgeschlagen: '+e.message)}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){msg('Speichern fehlgeschlagen: '+e.message)}archive()}
+const AKEY='zeitplan.archiv';
+function loadA(){try{return JSON.parse(localStorage.getItem(AKEY))||[]}catch(e){return[]}}
+function saveA(a){try{localStorage.setItem(AKEY,JSON.stringify(a))}catch(e){msg('Archiv speichern fehlgeschlagen: '+e.message)}}
+function snap(){return{id:S.id,file:S.file,start:S.start,total:S.total,saved:Date.now(),done:S.wps[S.wps.length-1].act!=null,wps:S.wps.map(w=>({name:w.name,km:w.km,plan:w.plan,act:w.act,src:w.src}))}}
+function archive(){ // mirror the active run into the archive whenever it has actual times
+  if(!S||!S.wps||!S.wps.some(w=>w.act!=null))return;
+  if(!S.id)S.id=Date.now();
+  const a=loadA(),i=a.findIndex(r=>r.id===S.id),e=snap(),was=i>=0&&a[i].done;
+  if(i>=0)a[i]=e;else a.unshift(e);saveA(a);
+  if(e.done&&!was)toast('Ziel! Fahrt ist abgeschlossen und gespeichert.');
+  renderA();
+}
+function toast(t){const e=$('toast');e.textContent=t;e.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>e.hidden=true,5000)}
 function msg(t){$('msg').textContent=t}
 
 /* ---------- geometry ---------- */
@@ -279,7 +333,7 @@ function render(){
   $('fEta').textContent=fin.act!=null?fT(fin.act):fin.plan!=null?fT(fin.plan-devMs):'–';
   $('list').innerHTML=S.wps.map((w,i)=>{
     const d=(w.act!=null&&w.plan!=null)?w.plan-w.act:null;
-    return `<button class="wp${i===ni?' cur':''}" data-i="${i}"><span class="km">${fKm(w.km)}</span><span class="nm">${esc(w.name)}</span><span class="d ${d!=null?cls(d)+'-t':''}">${d!=null?fDev(d):''}</span><span></span><span class="tm">Plan ${fT(w.plan)} · Ist ${fT(w.act)}${w.src==='gps'?' (GPS)':''}</span></button>`;
+    return `<button class="wp${i===ni?' cur':''}" data-i="${i}"><span class="km">${fKm(w.km)}</span><span class="nm">${esc(w.name)}</span><span class="d ${d!=null?cls(d)+'-t':''}">${d!=null?fDev(d):''}</span><span></span><span class="tm">Plan ${fT(w.plan)} · Ist ${fT(w.act)}${w.src==='gps'?' (GPS)':w.src==='est'?' · <b class="even-t">geschätzt, bitte prüfen</b>':''}</span></button>`;
   }).join('');
 }
 
@@ -298,16 +352,33 @@ function fillPlan(){
   if(!(spd>0))return msg('Bitte eine Geschwindigkeit eingeben.');
   S.speed=spd;S.wps.forEach(w=>w.plan=S.start+w.km/spd*3600e3);save();render();msg('Plan aus Ø '+spd+' km/h berechnet.');
 }
+$('gpxBtn').onclick=()=>{
+  if(S&&S.wps&&S.wps.some(w=>w.act!=null)){
+    const n=S.wps.filter(w=>w.act!=null).length;
+    $('askTxt').textContent=`Die aktuelle Fahrt (${S.file}) hat ${n} von ${S.wps.length} aufgenommenen Zeiten. Was soll damit passieren?`;
+    $('ask').showModal();
+  }else $('gpx').click();
+};
+$('aSaveExp').onclick=()=>{archive();download(snap());$('ask').close();$('gpx').click()};
+$('aSave').onclick=()=>{archive();$('ask').close();$('gpx').click()};
+$('aDrop').onclick=()=>{saveA(loadA().filter(r=>r.id!==S.id));renderA();$('ask').close();$('gpx').click()};
+$('aCancel').onclick=()=>$('ask').close();
 $('gpx').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   try{
     const g=parseGPX(await f.text(),f.name);
     const start=(S&&S.start)||fromLocal($('start').value)||(()=>{const d=new Date();d.setMinutes(0,0,0);d.setHours(d.getHours()+1);return d.getTime()})();
-    S={file:g.file,T:g.T,wps:g.W,total:g.total,start,speed:+$('spd').value||20,lastKm:0,lastFix:null};
+    S={id:Date.now(),file:g.file,T:g.T,wps:g.W,total:g.total,start,speed:+$('spd').value||20,lastKm:0,lastFix:null};
     const withT=g.W.filter(w=>w.gt).length;
     if(withT>=g.W.length-1){S.wps.forEach(w=>w.plan=w.gt);const f0=S.wps.find(w=>w.plan);if(f0&&f0.km<0.5)S.start=f0.plan}
     else S.wps.forEach(w=>w.plan=S.start+w.km/S.speed*3600e3);
     S.wps.forEach(w=>delete w.gt);
+    const m=loadA().find(r=>r.file===S.file&&r.wps.length===S.wps.length&&r.wps.every((w,i)=>w.name===S.wps[i].name&&Math.abs(w.km-S.wps[i].km)<0.5)&&r.wps.some(w=>w.act!=null));
+    if(m){
+      pending=m;const n=m.wps.filter(w=>w.act!=null).length;
+      $('resTxt').textContent=`Für ${S.file} gibt es eine Fahrt mit Start ${fT(m.start)} ${new Date(m.start).toLocaleDateString('de-AT')}: ${n} von ${m.wps.length} Durchfahrten${m.done?' (abgeschlossen)':''}. Plan- und Ist-Zeiten übernehmen?`;
+      $('res').showModal();
+    }
     save();$('start').value=toLocal(S.start);
     const far=S.wps.filter(w=>w.off>0.5).length;
     $('info').textContent=`${g.file}: ${g.total.toFixed(1)} km, ${S.wps.length} Punkte`+(withT>=g.W.length-1?', Zeiten aus der GPX übernommen.':', Plan aus Ø '+S.speed+' km/h.')+(far?` Achtung: ${far} Wegpunkt(e) liegen über 500 m neben dem Track.`:'');
@@ -339,11 +410,62 @@ $('resetAct').onclick=()=>{
   if($('resetAct').dataset.c!=='1'){$('resetAct').dataset.c='1';$('resetAct').textContent='Wirklich löschen? Nochmals tippen';setTimeout(()=>{$('resetAct').dataset.c='';$('resetAct').textContent='Alle tatsächlichen Zeiten löschen'},4000);return}
   S.wps.forEach(w=>{w.act=null;w.src=null});S.lastKm=0;S.lastFix=null;$('resetAct').dataset.c='';$('resetAct').textContent='Alle tatsächlichen Zeiten löschen';save();render();msg('Tatsächliche Zeiten gelöscht.');
 };
-$('exp').onclick=async()=>{
-  if(!S)return;
-  const csv='Punkt;km;Plan;Ist;Abweichung min (+ = vor Plan)\n'+S.wps.map(w=>[w.name,w.km.toFixed(1).replace('.',','),toLocal(w.plan).replace('T',' '),toLocal(w.act).replace('T',' '),(w.act!=null&&w.plan!=null)?Math.round((w.plan-w.act)/60000):''].join(';')).join('\n');
-  try{await navigator.clipboard.writeText(csv);msg('CSV in die Zwischenablage kopiert.')}catch(e){$('paste').value=csv;msg('Kopieren nicht erlaubt – CSV steht jetzt im Textfeld oben.')}
+const fFull=t=>t==null?'':toLocal(t).replace('T',' ');
+const fH=ms=>{if(ms==null)return'';const m=Math.round(ms/60000),a=Math.abs(m);return(m<0?'-':'')+Math.floor(a/60)+':'+p2(a%60)};
+function toCSV(r){
+  const head='Fahrt;'+r.file+';Start;'+fFull(r.start)+';Gesamt km;'+r.total.toFixed(1).replace('.',',')+';'+(r.done?'abgeschlossen':'offen');
+  const rows=r.wps.map((w,i)=>[i+1,w.name.replace(/;/g,','),w.km.toFixed(1).replace('.',','),fFull(w.plan),fFull(w.act),fH(w.plan!=null?w.plan-r.start:null),fH(w.act!=null?w.act-r.start:null),(w.act!=null&&w.plan!=null)?Math.round((w.plan-w.act)/60000):'',w.src==='gps'?'GPS':w.src==='man'?'manuell':w.src==='est'?'geschätzt':''].join(';'));
+  return '﻿'+head+'\n\nNr;Punkt;km;Plan;Ist;Plan Fahrzeit;Ist Fahrzeit;Abweichung min (+ = vor Plan);Quelle\n'+rows.join('\n')+'\n';
+}
+function download(r){
+  const d=new Date(r.start),nm=(r.file||'fahrt').replace(/\.gpx$/i,'').replace(/[^\w\- ]+/g,'_')+' '+d.getFullYear()+'-'+p2(d.getMonth()+1)+'-'+p2(d.getDate())+'.csv';
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([toCSV(r)],{type:'text/csv'}));a.download=nm;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);msg('Gespeichert als „'+nm+'“ (Ordner Downloads).')}
+  catch(e){msg('Datei-Download nicht möglich: '+e.message)}
+}
+function parseCSV(txt,fname){
+  const L=txt.replace(/^﻿/,'').split(/\r?\n/);let file=fname,start=null,done=false;
+  const pd=v=>{const m=(v||'').trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})/);return m?new Date(+m[1],+m[2]-1,+m[3],+m[4],+m[5]).getTime():null};
+  const h=L[0].split(';');if(h[0]==='Fahrt'){file=h[1]||fname;start=pd(h[3]);done=h[6]==='abgeschlossen'}
+  const hi=L.findIndex(l=>/^Nr;Punkt;/.test(l));if(hi<0)throw new Error('Kein Zeitplan-CSV (Kopfzeile „Nr;Punkt;…“ fehlt)');
+  const wps=L.slice(hi+1).filter(l=>l.trim()).map(l=>{const c=l.split(';');return{name:c[1],km:parseFloat((c[2]||'0').replace(',','.')),plan:pd(c[3]),act:pd(c[4]),src:c[8]==='GPS'?'gps':c[8]==='manuell'?'man':c[8]==='geschätzt'?'est':null}});
+  if(!wps.length)throw new Error('Keine Zeilen gefunden');
+  const total=wps[wps.length-1].km;
+  return{id:Date.now(),file,start:start??wps[0].plan,total,saved:Date.now(),done:done||wps[wps.length-1].act!=null,wps};
+}
+$('exp').onclick=()=>{if(S&&S.wps)download(snap());else msg('Kein Plan geladen.')};
+$('imp').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{const r=parseCSV(await f.text(),f.name);const a=loadA();a.unshift(r);saveA(a);renderA();msg('„'+r.file+'“ importiert.')}catch(err){msg('Import fehlgeschlagen: '+err.message)}
+  e.target.value='';
 };
+let arSel=null,pending=null;
+$('rGo').onclick=()=>{
+  const m=pending;if(!m)return;
+  S.id=m.id;S.start=m.start;m.wps.forEach((w,i)=>{S.wps[i].plan=w.plan;S.wps[i].act=w.act;S.wps[i].src=w.src});
+  const l=[...S.wps].reverse().find(w=>w.act!=null);if(l){S.lastKm=l.km;S.lastFix={t:l.act,km:l.km}}
+  $('start').value=toLocal(S.start);pending=null;$('res').close();save();render();msg('Fahrt fortgesetzt – gespeicherte Zeiten übernommen.');
+};
+$('rNew').onclick=()=>{pending=null;$('res').close()};
+function renderA(){
+  const a=loadA();
+  $('arch').innerHTML=a.length?a.map(r=>{
+    const l=[...r.wps].reverse().find(w=>w.act!=null&&w.plan!=null),d=l?l.plan-l.act:null,n=r.wps.filter(w=>w.act!=null).length;
+    return `<button class="wp" data-id="${r.id}"><span class="km">${new Date(r.start).getDate()}.${new Date(r.start).getMonth()+1}.</span><span class="nm">${esc(r.file)}</span><span class="d ${d!=null?cls(d)+'-t':''}">${d!=null?fDev(d):''}</span><span></span><span class="tm">${r.done?'abgeschlossen':'offen · '+n+'/'+r.wps.length+' Punkte'}${S&&S.id===r.id?' · aktuell':''}</span></button>`;
+  }).join(''):'<p class="dim" style="margin:0">Noch keine Fahrten gespeichert.</p>';
+}
+$('arch').onclick=e=>{
+  const b=e.target.closest('.wp');if(!b)return;arSel=loadA().find(r=>r.id===+b.dataset.id);if(!arSel)return;
+  $('arTitle').textContent=arSel.file;
+  $('arSub').textContent='Start '+fT(arSel.start)+' '+new Date(arSel.start).toLocaleDateString('de-AT')+' · '+arSel.total.toFixed(0)+' km · '+(arSel.done?'abgeschlossen':'offen');
+  $('arT').innerHTML='<tr><th>km</th><th>Punkt</th><th>Plan</th><th>Ist</th><th>±</th></tr>'+arSel.wps.map(w=>{const d=(w.act!=null&&w.plan!=null)?w.plan-w.act:null;return `<tr><td>${fKm(w.km)}</td><td>${esc(w.name)}</td><td>${fT(w.plan)}</td><td>${fT(w.act)}</td><td class="${d!=null?cls(d)+'-t':''}">${d!=null?fDev(d):''}</td></tr>`}).join('');
+  $('arDel').dataset.c='';$('arDel').textContent='Löschen';$('arD').showModal();
+};
+$('arExp').onclick=()=>{if(arSel)download(arSel)};
+$('arDel').onclick=()=>{
+  if($('arDel').dataset.c!=='1'){$('arDel').dataset.c='1';$('arDel').textContent='Wirklich löschen?';return}
+  saveA(loadA().filter(r=>r.id!==arSel.id));if(S&&S.id===arSel.id)S.id=Date.now()+1;$('arD').close();renderA();
+};
+$('arClose').onclick=()=>$('arD').close();
 
 /* ---------- manual marking ---------- */
 $('mark').onclick=()=>{const i=nextIdx();if(i<0)return;S.wps[i].act=Date.now();S.wps[i].src='man';save();render()};
@@ -363,21 +485,23 @@ function onFix(pos){
   if(!S){return}
   if(c.accuracy>150){gpsInfo('Schwaches GPS-Signal (±'+Math.round(c.accuracy)+' m)');return}
   const lk=S.lastKm||0,dt=S.lastFix?(t-S.lastFix.t)/3600e3:0;
-  const hi=S.lastFix?lk+Math.max(10,dt*60):1e9;
+  const hi=S.lastFix?lk+Math.max(30,dt*60):1e9;
   let r=nearest(S.T,c.latitude,c.longitude,lk-3,hi);
-  if(r.d>1){const g=nearest(S.T,c.latitude,c.longitude,lk-3,1e9);if(g.d<r.d)r=g}
+  if(r.d>0.05){const g=nearest(S.T,c.latitude,c.longitude,lk-3,1e9);if(g.d<r.d-0.2)r=g}
   if(r.d>1){offRoute=true;curFixT=t;gpsInfo('Abseits der Route ('+r.d.toFixed(1)+' km) · ±'+Math.round(c.accuracy)+' m');render();return}
   offRoute=false;curKm=r.km;curFixT=t;
   const prev=S.lastFix;
   // auto-pass every waypoint between last and current position
+  let estN=0;
   S.wps.forEach(w=>{
-    if(w.act!=null||w.km>r.km)return;
+    if(w.act!=null||w.km>r.km+0.05)return;
     if(prev&&w.km>=prev.km-0.3){
       const f=r.km>prev.km?(w.km-prev.km)/(r.km-prev.km):1;
-      w.act=Math.round(prev.t+Math.max(0,Math.min(1,f))*(t-prev.t));w.src='gps';
+      w.act=Math.round(prev.t+Math.max(0,Math.min(1,f))*(t-prev.t));w.src=(t-prev.t>45*60e3)?'est':'gps';if(w.src==='est')estN++;
     }else if(!prev&&r.km-w.km<0.3){w.act=t;w.src='gps'}
   });
   if(!prev||r.km>=prev.km-0.5){S.lastFix={t,km:r.km};S.lastKm=r.km}
+  if(estN)toast(estN+' Punkt(e) während der GPS-Pause geschätzt – bitte in der Liste prüfen.');
   save();gpsInfo('GPS aktiv · km '+r.km.toFixed(1)+' · ±'+Math.round(c.accuracy)+' m · '+fT(t));render();
 }
 function gpsInfo(s){$('gpsInfo').textContent=s}
@@ -402,7 +526,9 @@ $('wake').onclick=async()=>{
 if(S&&S.start)$('start').value=toLocal(S.start);
 if(S&&S.speed)$('spd').value=S.speed;
 if(S&&S.file)$('info').textContent=S.file+': '+S.total.toFixed(1)+' km, '+S.wps.length+' Punkte.';
-render();
+if(S&&S.wps&&!S.id){S.id=Date.now();save()}
+try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+render();renderA();
 setInterval(render,30000);
 try{if(localStorage.getItem(KEY+'.gps')==='1')$('gps').click()}catch(e){}
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
