@@ -8,6 +8,7 @@
 <meta name="application-name" content="ultra.waypoints"><meta name="apple-mobile-web-app-title" content="ultra.waypoints">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="leaflet.css">
 <style>
 :root{--bg:#0b0d0c;--panel:#171b19;--line:#2a302d;--ink:#f3f5f2;--dim:#9aa59f;--ahead:#2fd36b;--behind:#ff4d4d;--even:#f2c230;--btn:#24302a}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
@@ -67,6 +68,20 @@ h2{font-size:22px;margin:22px 0 10px}
         <div><b id="nDiff">–</b><span>Abweichung dort</span></div>
       </div>
     </div>
+    <style>
+    .mapbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+    .mapbar button{min-height:52px;font-size:16px}
+    .mapbar button.on{background:var(--ink);color:var(--bg)}
+    #map{height:min(48vh,360px);margin-top:8px;border-radius:18px;background:#1d2420;z-index:1}
+    #map .leaflet-control-attribution{font-size:10px}
+    .wpl{background:#0b0d0cdd;color:#f3f5f2;border:0;border-radius:8px;font:700 12px/1.25 system-ui,sans-serif;padding:3px 6px;box-shadow:none}.wpl::before{display:none}
+    .wpl b{font-size:13px}
+    .leaflet-popup-content{font:15px/1.4 system-ui,sans-serif;margin:10px 14px}
+    #mapNote{font-size:13px;color:var(--dim);margin-top:4px;text-align:center}
+    #mapFollow{position:absolute;right:10px;top:10px;z-index:500;min-height:44px;font-size:14px;padding:6px 12px}
+    </style>
+    <div class="mapbar"><button data-m="off">Karte aus</button><button data-m="topo">Topo</button><button data-m="sat">Satellit</button></div>
+    <div id="mapWrap" style="position:relative" hidden><div id="map"></div><button id="mapFollow">Folgen: an</button><button id="mapLbl" style="position:absolute;left:56px;top:10px;z-index:500;min-height:44px;font-size:14px;padding:6px 12px">Zeiten: an</button><div id="mapNote">Kartenkacheln brauchen Netz, der Track wird immer angezeigt.</div></div>
     <div class="next">
       <div class="lbl">Bis ins Ziel</div>
       <div class="grid" style="margin-top:6px">
@@ -206,6 +221,69 @@ let S=load();
 let curKm=null,curFixT=0,curAcc=null,offRoute=false,watchId=null,wakeLock=null,editIdx=-1;
 const $=id=>document.getElementById(id);
 
+/* ---------- map ---------- */
+let mLbl=true,MP=null,mTrack=null,mWps=null,mPos=null,mAcc=null,mTrackId=null,mLayer=null,mFollow=true,mLL=null,mMode='off';
+const TILES={
+  topo:['https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,subdomains:'abc',attribution:'© OpenStreetMap-Mitwirkende, SRTM | © OpenTopoMap (CC-BY-SA)'}],
+  sat:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Bild © Esri, Maxar, Earthstar Geographics'}]
+};
+function loadLeaflet(){
+  return new Promise((ok,no)=>{if(window.L)return ok();const sc=document.createElement('script');sc.src='leaflet.js';sc.onload=ok;sc.onerror=no;document.head.appendChild(sc)});
+}
+async function setMap(m){
+  mMode=m;try{localStorage.setItem('uw.map',m)}catch(e){}
+  document.querySelectorAll('.mapbar button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
+  $('mapWrap').hidden=m==='off';if(m==='off')return;
+  try{await loadLeaflet()}catch(e){$('mapNote').textContent='Kartenmodul konnte nicht geladen werden.';return}
+  if(!MP){
+    MP=L.map('map',{zoomControl:true,attributionControl:true,preferCanvas:true});
+    MP.on('dragstart',()=>{mFollow=false;$('mapFollow').textContent='Folgen: aus'});
+    MP.setView([47.27,11.39],8);
+  }
+  if(mLayer)MP.removeLayer(mLayer);
+  mLayer=L.tileLayer(TILES[m][0],TILES[m][1]).addTo(MP);
+  setTimeout(()=>{MP.invalidateSize();mapRender(true)},50);
+}
+function mapRender(fit){
+  if(!MP||mMode==='off'||!S||!S.T)return;
+  if(mTrackId!==S.id){
+    if(mTrack)MP.removeLayer(mTrack);
+    mTrack=L.polyline(S.T.map(p=>[p[0],p[1]]),{color:'#ff3fd2',weight:4,opacity:.9}).addTo(MP);
+    mTrackId=S.id;fit=true;
+  }
+  if(mWps)MP.removeLayer(mWps);
+  mWps=L.layerGroup().addTo(MP);
+  const ni=nextIdx();
+  S.wps.forEach((w,i)=>{
+    const ll=kmLL(w.km);if(!ll)return;
+    const d=(w.act!=null&&w.plan!=null)?w.plan-w.act:null;
+    const col=i===ni?'#ffffff':d==null?'#9aa59f':cls(d)==='ahead'?'#2fd36b':cls(d)==='behind'?'#ff4d4d':'#f2c230';
+    const pop=`<b>${esc(w.name)}</b> · km ${fKm(w.km)}<br>Plan: ${fT(w.plan)}<br>Ist: ${fT(w.act)}${w.src==='est'?' (geschätzt)':''}<br>Differenz: <b style="color:${d!=null?col:'inherit'}">${d!=null?fDev(d)+(d>=0?' vor Plan':' hinter Plan'):'–'}</b>`;
+    const lbl=d!=null?`${esc(w.name)}<br><b style="color:${col}">${fDev(d)}</b> · ${fT(w.act).slice(3)}`:`${esc(w.name)}<br>Plan ${fT(w.plan)}`;
+    const mk=L.circleMarker(ll,{radius:i===ni?10:8,color:'#000',weight:2,fillColor:col,fillOpacity:1}).bindPopup(pop);
+    if(mLbl)mk.bindTooltip(lbl,{permanent:true,direction:'right',offset:[10,0],className:'wpl'});
+    mk.addTo(mWps);
+  });
+  if(fit){if(mLL&&mFollow)MP.setView(mLL,13);else MP.fitBounds(mTrack.getBounds(),{padding:[20,20]})}
+}
+function kmLL(km){ // point on stored track at a km
+  const T=S.T;let lo=0,hi=T.length-1;
+  if(!T.length)return null;
+  while(hi-lo>1){const m=(lo+hi)>>1;if(T[m][2]<km)lo=m;else hi=m}
+  const A=T[lo],B=T[hi],f=B[2]>A[2]?Math.min(1,Math.max(0,(km-A[2])/(B[2]-A[2]))):0;
+  return[A[0]+f*(B[0]-A[0]),A[1]+f*(B[1]-A[1])];
+}
+function mapPos(la,lo,acc){
+  mLL=[la,lo];if(!MP||mMode==='off')return;
+  if(!mPos){mAcc=L.circle(mLL,{radius:acc,color:'#3da5ff',weight:1,fillOpacity:.15}).addTo(MP);mPos=L.circleMarker(mLL,{radius:8,color:'#fff',weight:3,fillColor:'#3da5ff',fillOpacity:1}).addTo(MP)}
+  else{mPos.setLatLng(mLL);mAcc.setLatLng(mLL).setRadius(acc)}
+  if(mFollow)MP.setView(mLL,Math.max(MP.getZoom(),12),{animate:false});
+}
+document.querySelector('.mapbar').onclick=e=>{const b=e.target.closest('button');if(b)setMap(b.dataset.m)};
+$('mapLbl').onclick=()=>{mLbl=!mLbl;$('mapLbl').textContent='Zeiten: '+(mLbl?'an':'aus');try{localStorage.setItem('uw.maplbl',mLbl?'1':'0')}catch(e){}mapRender()};
+try{mLbl=localStorage.getItem('uw.maplbl')!=='0';$('mapLbl').textContent='Zeiten: '+(mLbl?'an':'aus')}catch(e){}
+$('mapFollow').onclick=()=>{mFollow=!mFollow;$('mapFollow').textContent='Folgen: '+(mFollow?'an':'aus');if(mFollow&&mLL&&MP)MP.setView(mLL,Math.max(MP.getZoom(),13))};
+
 function load(){try{return JSON.parse(localStorage.getItem(KEY))||null}catch(e){return null}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){msg('Speichern fehlgeschlagen: '+e.message)}archive()}
 const AKEY='zeitplan.archiv';
@@ -267,13 +345,16 @@ function parseGPX(txt,fname){
   let pts=[...x.getElementsByTagName('trkpt')];
   if(!pts.length)pts=[...x.getElementsByTagName('rtept')];
   if(pts.length<2)throw new Error('Kein Track in der GPX gefunden');
-  const T=[];let km=0,last=null;
-  for(const p of pts){
+  const T=[];let km=0,prev=null,kept=null;
+  pts.forEach((p,n)=>{
     const la=+p.getAttribute('lat'),lo=+p.getAttribute('lon');
-    if(!isFinite(la)||!isFinite(lo))continue;
-    if(last){const d=hav(last[0],last[1],la,lo);km+=d;if(d<0.08&&p!==pts[pts.length-1])continue}
-    last=[la,lo];T.push([+la.toFixed(5),+lo.toFixed(5),+km.toFixed(3)]);
-  }
+    if(!isFinite(la)||!isFinite(lo))return;
+    if(prev)km+=hav(prev[0],prev[1],la,lo);   // distance along every raw point
+    prev=[la,lo];
+    // store a thinned copy (≥80 m apart) to save memory; km stays exact
+    if(kept&&hav(kept[0],kept[1],la,lo)<0.08&&n!==pts.length-1)return;
+    kept=[la,lo];T.push([+la.toFixed(5),+lo.toFixed(5),+km.toFixed(3)]);
+  });
   const total=km;T[T.length-1][2]=+total.toFixed(3);
   const W=[];let fromKm=0;
   for(const w of x.getElementsByTagName('wpt')){
@@ -325,7 +406,7 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'
 
 /* ---------- render ---------- */
 function render(){
-  planSrcInfo();renderA();
+  planSrcInfo();renderA();mapRender();
   const has=S&&S.wps&&S.wps.length;
   $('empty').hidden=!!has;$('raceBox').hidden=!has;
   if(!has){$('list').innerHTML='<p class="dim">Noch kein Plan.</p>';return}
@@ -416,7 +497,8 @@ $('gpx').onchange=async e=>{
     const start=(S&&S.start)||fromLocal($('start').value)||(()=>{const d=new Date();d.setMinutes(0,0,0);d.setHours(d.getHours()+1);return d.getTime()})();
     S={id:Date.now(),file:g.file,T:g.T,wps:g.W,total:g.total,start,speed:+$('spd').value||20,lastKm:0,lastFix:null};
     const withT=g.W.filter(w=>w.gt).length;
-    if(withT>=g.W.length-1){S.wps.forEach(w=>w.plan=w.gt);const f0=S.wps.find(w=>w.plan);if(f0&&f0.km<0.5)S.start=f0.plan;fillGaps();S.planSrc='gpx';S.orig=S.wps.map(w=>w.plan);S.origStart=S.start}
+    const fromGpx=withT>0&&withT>=g.W.length-1;
+    if(fromGpx){S.wps.forEach(w=>w.plan=w.gt);const f0=S.wps.find(w=>w.plan);if(f0&&f0.km<0.5)S.start=f0.plan;fillGaps();S.planSrc='gpx';S.orig=S.wps.map(w=>w.plan);S.origStart=S.start}
     else S.wps.forEach(w=>w.plan=S.start+w.km/S.speed*3600e3);
     S.wps.forEach(w=>delete w.gt);
     const m=loadA().find(r=>r.file===S.file&&r.wps.length===S.wps.length&&r.wps.every((w,i)=>w.name===S.wps[i].name&&Math.abs(w.km-S.wps[i].km)<0.5)&&r.wps.some(w=>w.act!=null));
@@ -427,7 +509,7 @@ $('gpx').onchange=async e=>{
     }
     save();$('start').value=toLocal(S.start);
     const far=S.wps.filter(w=>w.off>0.5).length;
-    $('info').textContent=`${g.file}: ${g.total.toFixed(1)} km, ${S.wps.length} Punkte`+(withT>=g.W.length-1?', Zeiten aus der GPX übernommen.':', Plan aus Ø '+S.speed+' km/h.')+(far?` Achtung: ${far} Wegpunkt(e) liegen über 500 m neben dem Track.`:'');
+    $('info').textContent=`${g.file}: ${g.total.toFixed(1)} km, ${S.wps.length} Punkte`+(fromGpx?', Zeiten aus der GPX übernommen.':', Plan aus Ø '+S.speed+' km/h.')+(g.W.length===1&&g.W[0].name==='Ziel'?' Achtung: Die GPX enthält keine Wegpunkte, es gibt nur das Ziel. Wegpunkte z. B. in gpx.studio setzen und erneut laden.':'')+(far?` Achtung: ${far} Wegpunkt(e) liegen über 500 m neben dem Track.`:'');
     render();
   }catch(err){$('info').textContent='Fehler: '+err.message}
   e.target.value='';
@@ -531,6 +613,7 @@ $('dCancel').onclick=()=>$('dlg').close();
 function onFix(pos){
   const c=pos.coords,t=pos.timestamp||Date.now();curAcc=c.accuracy;
   if(!S){return}
+  mapPos(c.latitude,c.longitude,c.accuracy);
   if(c.accuracy>150){gpsInfo('Schwaches GPS-Signal (±'+Math.round(c.accuracy)+' m)');return}
   const lk=S.lastKm||0,dt=S.lastFix?(t-S.lastFix.t)/3600e3:0;
   const hi=S.lastFix?lk+Math.max(30,dt*60):1e9;
@@ -579,6 +662,7 @@ $('autoBk').onchange=()=>{try{localStorage.setItem('uw.autobk',$('autoBk').check
 if(S&&S.wps&&!S.id){S.id=Date.now();save()}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
 render();renderA();
+try{setMap(localStorage.getItem('uw.map')||'off')}catch(e){setMap('off')}
 setInterval(render,30000);
 try{if(localStorage.getItem(KEY+'.gps')==='1')$('gps').click()}catch(e){}
 if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{});
