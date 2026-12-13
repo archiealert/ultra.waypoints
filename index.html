@@ -69,7 +69,7 @@ h2{font-size:22px;margin:22px 0 10px}
       </div>
     </div>
     <style>
-    .mapbar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+    .mapbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-top:12px}
     .mapbar button{min-height:52px;font-size:16px}
     .mapbar button.on{background:var(--ink);color:var(--bg)}
     #map{height:min(48vh,360px);margin-top:8px;border-radius:18px;background:#1d2420;z-index:1}
@@ -80,7 +80,7 @@ h2{font-size:22px;margin:22px 0 10px}
     #mapNote{font-size:13px;color:var(--dim);margin-top:4px;text-align:center}
     #mapFollow{position:absolute;right:10px;top:10px;z-index:500;min-height:44px;font-size:14px;padding:6px 12px}
     </style>
-    <div class="mapbar"><button data-m="off">Karte aus</button><button data-m="topo">Topo</button><button data-m="sat">Satellit</button></div>
+    <div class="mapbar"><button data-m="off">Aus</button><button data-m="osm">OSM</button><button data-m="topo">Topo</button><button data-m="sat">Satellit</button></div>
     <div id="mapWrap" style="position:relative" hidden><div id="map"></div><button id="mapFollow">Folgen: an</button><button id="mapLbl" style="position:absolute;left:56px;top:10px;z-index:500;min-height:44px;font-size:14px;padding:6px 12px">Zeiten: an</button><div id="mapNote">Kartenkacheln brauchen Netz, der Track wird immer angezeigt.</div></div>
     <div class="next">
       <div class="lbl">Bis ins Ziel</div>
@@ -142,7 +142,10 @@ dialog .btns{display:grid;gap:10px;margin-top:14px}
   <h2 style="margin-top:4px">Plan</h2>
   <div class="card">
     <button id="gpxBtn" class="file" style="width:100%">Neue GPX-Datei laden</button><input id="gpx" type="file" accept=".gpx,application/gpx+xml,application/octet-stream,text/xml" hidden>
-    <div id="info" class="dim">Track und Wegpunkte werden aus der GPX gelesen. Hat die GPX Wegpunkt-Zeiten (&lt;time&gt;), werden sie als Plan übernommen.</div>
+    <label style="display:flex;gap:12px;align-items:center;margin:12px 0 4px;font-size:16px;min-height:44px"><input id="wpAuto" type="checkbox" style="width:28px;height:28px;flex:none"> Optional: Hat die GPX keine Wegpunkte, automatisch Punkte setzen</label>
+    <div class="two" style="align-items:center"><input id="wpInt" type="number" inputmode="decimal" step="1" min="1" value="20" aria-label="Abstand in km"><span class="dim" style="font-size:15px">km Abstand</span></div>
+    <p class="dim" style="font-size:14px;margin:6px 0 0">Wegpunkte aus der GPX haben immer Vorrang, ebenso ihre Zeiten. Gilt beim nächsten Laden einer GPX.</p>
+    <div id="info" class="dim" style="margin-top:10px">Track und Wegpunkte werden aus der GPX gelesen. Hat die GPX Wegpunkt-Zeiten (&lt;time&gt;), werden sie als Plan übernommen.</div>
   </div>
   <div class="card">
     <label for="start">Startzeit</label>
@@ -223,9 +226,13 @@ const $=id=>document.getElementById(id);
 
 /* ---------- map ---------- */
 let mLbl=true,MP=null,mTrack=null,mWps=null,mPos=null,mAcc=null,mTrackId=null,mLayer=null,mFollow=true,mLL=null,mMode='off';
+const ESRI='https://server.arcgisonline.com/ArcGIS/rest/services/';
 const TILES={
-  topo:['https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,subdomains:'abc',attribution:'© OpenStreetMap-Mitwirkende, SRTM | © OpenTopoMap (CC-BY-SA)'}],
-  sat:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Bild © Esri, Maxar, Earthstar Geographics'}]
+  osm:[['https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:19,attribution:'© OpenStreetMap-Mitwirkende'}]],
+  topo:[['https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxNativeZoom:17,maxZoom:19,subdomains:'abc',attribution:'© OpenStreetMap-Mitwirkende, SRTM | © OpenTopoMap (CC-BY-SA)'}]],
+  sat:[[ESRI+'World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:19,attribution:'Bild © Esri, Maxar, Earthstar Geographics'}],
+       [ESRI+'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:19}],
+       [ESRI+'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:19}]]
 };
 function loadLeaflet(){
   return new Promise((ok,no)=>{if(window.L)return ok();const sc=document.createElement('script');sc.src='leaflet.js';sc.onload=ok;sc.onerror=no;document.head.appendChild(sc)});
@@ -235,21 +242,23 @@ async function setMap(m){
   document.querySelectorAll('.mapbar button').forEach(b=>b.classList.toggle('on',b.dataset.m===m));
   $('mapWrap').hidden=m==='off';if(m==='off')return;
   try{await loadLeaflet()}catch(e){$('mapNote').textContent='Kartenmodul konnte nicht geladen werden.';return}
+  if(!(m in TILES))m='osm';
+  let first=false;
   if(!MP){
-    MP=L.map('map',{zoomControl:true,attributionControl:true,preferCanvas:true});
+    MP=L.map('map',{zoomControl:true,attributionControl:true,preferCanvas:true,maxZoom:19});
     MP.on('dragstart',()=>{mFollow=false;$('mapFollow').textContent='Folgen: aus'});
-    MP.setView([47.27,11.39],8);
+    MP.setView([47.27,11.39],8);first=true;
   }
-  if(mLayer)MP.removeLayer(mLayer);
-  mLayer=L.tileLayer(TILES[m][0],TILES[m][1]).addTo(MP);
-  setTimeout(()=>{MP.invalidateSize();mapRender(true)},50);
+  if(mLayer)MP.removeLayer(mLayer);           // swap basemap only: view and zoom stay as they are
+  mLayer=L.layerGroup(TILES[m].map(t=>L.tileLayer(t[0],t[1]))).addTo(MP);
+  setTimeout(()=>{MP.invalidateSize();mapRender(first)},50);
 }
 function mapRender(fit){
   if(!MP||mMode==='off'||!S||!S.T)return;
   if(mTrackId!==S.id){
     if(mTrack)MP.removeLayer(mTrack);
     mTrack=L.polyline(S.T.map(p=>[p[0],p[1]]),{color:'#ff3fd2',weight:4,opacity:.9}).addTo(MP);
-    mTrackId=S.id;fit=true;
+    fit=true;mTrackId=S.id;
   }
   if(mWps)MP.removeLayer(mWps);
   mWps=L.layerGroup().addTo(MP);
@@ -366,8 +375,14 @@ function parseGPX(txt,fname){
     if(r.d<2)fromKm=r.km;
   }
   W.sort((a,b)=>a.km-b.km);
+  let auto=false;
+  if(!W.length&&$('wpAuto').checked){ // optional: no waypoints in file: create one every N km along the track
+    const iv=Math.max(1,parseFloat(String(($('wpInt')||{}).value||'20').replace(',','.'))||20);
+    for(let k=iv;k<total-iv*0.3;k+=iv)W.push({name:'km '+Math.round(k),km:+k.toFixed(2),off:0,gt:null,plan:null,act:null,src:null});
+    auto=true;
+  }
   if(!W.length||total-W[W.length-1].km>0.5)W.push({name:'Ziel',km:+total.toFixed(2),off:0,gt:null,plan:null,act:null,src:null});
-  return{T,W,total,file:fname};
+  return{T,W,total,file:fname,auto};
 }
 
 /* ---------- plan helpers ---------- */
@@ -509,7 +524,7 @@ $('gpx').onchange=async e=>{
     }
     save();$('start').value=toLocal(S.start);
     const far=S.wps.filter(w=>w.off>0.5).length;
-    $('info').textContent=`${g.file}: ${g.total.toFixed(1)} km, ${S.wps.length} Punkte`+(fromGpx?', Zeiten aus der GPX übernommen.':', Plan aus Ø '+S.speed+' km/h.')+(g.W.length===1&&g.W[0].name==='Ziel'?' Achtung: Die GPX enthält keine Wegpunkte, es gibt nur das Ziel. Wegpunkte z. B. in gpx.studio setzen und erneut laden.':'')+(far?` Achtung: ${far} Wegpunkt(e) liegen über 500 m neben dem Track.`:'');
+    $('info').textContent=`${g.file}: ${g.total.toFixed(1)} km, ${S.wps.length} Punkte`+(fromGpx?', Zeiten aus der GPX übernommen.':', Plan aus Ø '+S.speed+' km/h.')+(g.auto?' Die GPX hat keine Wegpunkte – automatisch alle '+$('wpInt').value+' km gesetzt.':(g.W.length===1&&g.W[0].name==='Ziel'?' Achtung: Die GPX enthält keine Wegpunkte, es gibt nur das Ziel. Wegpunkte in gpx.studio setzen oder oben „automatisch Punkte setzen“ aktivieren und die GPX erneut laden.':''))+(far?` Achtung: ${far} Wegpunkt(e) liegen über 500 m neben dem Track.`:'');
     render();
   }catch(err){$('info').textContent='Fehler: '+err.message}
   e.target.value='';
@@ -657,6 +672,10 @@ $('wake').onclick=async()=>{
 if(S&&S.start)$('start').value=toLocal(S.start);
 if(S&&S.speed)$('spd').value=S.speed;
 if(S&&S.file)$('info').textContent=S.file+': '+S.total.toFixed(1)+' km, '+S.wps.length+' Punkte.';
+try{const v=localStorage.getItem('uw.wpint');if(v)$('wpInt').value=v}catch(e){}
+try{$('wpAuto').checked=localStorage.getItem('uw.wpauto')==='1'}catch(e){}
+$('wpAuto').onchange=()=>{try{localStorage.setItem('uw.wpauto',$('wpAuto').checked?'1':'0')}catch(e){}};
+$('wpInt').onchange=()=>{try{localStorage.setItem('uw.wpint',$('wpInt').value)}catch(e){}};
 try{$('autoBk').checked=localStorage.getItem('uw.autobk')!=='0'}catch(e){}
 $('autoBk').onchange=()=>{try{localStorage.setItem('uw.autobk',$('autoBk').checked?'1':'0')}catch(e){}};
 if(S&&S.wps&&!S.id){S.id=Date.now();save()}
